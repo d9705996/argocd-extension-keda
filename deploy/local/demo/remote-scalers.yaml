@@ -1,0 +1,14 @@
+# Applied with kubectl to the remote cluster: belongs to no application.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: guestbook-ui
+  namespace: edge-guestbook
+spec:
+  scaleTargetRef: {name: guestbook-ui}
+  minReplicaCount: 1
+  maxReplicaCount: 5
+  triggers:
+    - type: cron
+      name: all-day
+      metadata: {timezone: Etc/UTC, start: 0 0 * * *, end: 59 23 * * *, desiredReplicas: "2"}

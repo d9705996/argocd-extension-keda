@@ -1,0 +1,341 @@
+# Demo applications, one per state the extension shows. Most render their
+# manifests with the "raw" Helm chart, so they need no Git repository.
+#
+# orders: a Redis queue with more work than 5 workers may take: At maximum.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: orders
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: orders}
+  syncPolicy:
+    automated: {selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://bedag.github.io/helm-charts/
+    chart: raw
+    targetRevision: 2.0.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: redis}
+            spec:
+              selector: {matchLabels: {app: redis}}
+              template:
+                metadata: {labels: {app: redis}}
+                spec:
+                  containers:
+                    - name: redis
+                      image: redis:7-alpine
+                      # 120 waiting orders that nobody takes.
+                      lifecycle:
+                        postStart:
+                          exec:
+                            command: [sh, -c, "until redis-cli ping; do sleep 1; done; for i in $(seq 120); do redis-cli rpush orders $i; done"]
+          - apiVersion: v1
+            kind: Service
+            metadata: {name: redis}
+            spec:
+              selector: {app: redis}
+              ports: [{port: 6379}]
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: order-worker}
+            spec:
+              selector: {matchLabels: {app: order-worker}}
+              template:
+                metadata: {labels: {app: order-worker}}
+                spec:
+                  containers: [{name: worker, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata: {name: order-worker}
+            spec:
+              scaleTargetRef: {name: order-worker}
+              minReplicaCount: 1
+              maxReplicaCount: 5
+              triggers:
+                - type: redis
+                  name: waiting-orders
+                  metadata: {address: redis.orders.svc:6379, listName: orders, listLength: "10"}
+                - type: cron
+                  name: office-hours
+                  metadata: {timezone: Etc/UTC, start: 0 0 * * *, end: 59 23 * * *, desiredReplicas: "2"}
+---
+# mailer: follows its triggers without trouble: Scaling.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mailer
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: mailer}
+  syncPolicy:
+    automated: {selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://bedag.github.io/helm-charts/
+    chart: raw
+    targetRevision: 2.0.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: mailer}
+            spec:
+              selector: {matchLabels: {app: mailer}}
+              template:
+                metadata: {labels: {app: mailer}}
+                spec:
+                  containers: [{name: mailer, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata: {name: mailer}
+            spec:
+              scaleTargetRef: {name: mailer}
+              minReplicaCount: 1
+              maxReplicaCount: 8
+              triggers:
+                - type: cron
+                  name: all-day
+                  metadata: {timezone: Etc/UTC, start: 0 0 * * *, end: 59 23 * * *, desiredReplicas: "3"}
+          # Nothing to do: scaled to zero.
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: newsletter}
+            spec:
+              selector: {matchLabels: {app: newsletter}}
+              template:
+                metadata: {labels: {app: newsletter}}
+                spec:
+                  containers: [{name: newsletter, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata: {name: newsletter}
+            spec:
+              scaleTargetRef: {name: newsletter}
+              cooldownPeriod: 30
+              triggers:
+                - type: kubernetes-workload
+                  name: campaign
+                  metadata: {podSelector: app=campaign, value: "1"}
+---
+# checkout: Prometheus is gone. One worker has a fallback, the other does not,
+# and a third refers to credentials that don't exist.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: checkout
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: checkout}
+  syncPolicy:
+    automated: {selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://bedag.github.io/helm-charts/
+    chart: raw
+    targetRevision: 2.0.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: checkout-api}
+            spec:
+              selector: {matchLabels: {app: checkout-api}}
+              template:
+                metadata: {labels: {app: checkout-api}}
+                spec:
+                  containers: [{name: api, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata: {name: checkout-api}
+            spec:
+              scaleTargetRef: {name: checkout-api}
+              minReplicaCount: 1
+              maxReplicaCount: 10
+              fallback: {failureThreshold: 3, replicas: 4}
+              triggers:
+                - type: prometheus
+                  name: requests
+                  metadata: {serverAddress: "http://prometheus.monitoring.svc:9090", query: "sum(rate(http_requests_total[2m]))", threshold: "100"}
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: payment}
+            spec:
+              selector: {matchLabels: {app: payment}}
+              template:
+                metadata: {labels: {app: payment}}
+                spec:
+                  containers: [{name: payment, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata: {name: payment}
+            spec:
+              scaleTargetRef: {name: payment}
+              minReplicaCount: 1
+              triggers:
+                - type: kafka
+                  name: payments
+                  metadata: {bootstrapServers: "kafka.payments.svc:9092", consumerGroup: payment, topic: payments, lagThreshold: "50"}
+                  authenticationRef: {name: kafka-credentials}
+---
+# guestbook: its manifest in Git says "replicas: 1" and self-heal is on, while
+# a ScaledObject wants 3: they undo each other's changes: Conflict.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: guestbook
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: guestbook}
+  syncPolicy:
+    automated: {selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://github.com/argoproj/argocd-example-apps.git
+    path: guestbook
+    targetRevision: HEAD
+---
+# helm-guestbook: the same with server-side apply and without self-heal. The
+# live object doesn't tell, the desired manifest does.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: helm-guestbook
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: helm-guestbook}
+  syncPolicy:
+    automated: {}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+  source:
+    repoURL: https://github.com/argoproj/argocd-example-apps.git
+    path: helm-guestbook
+    targetRevision: HEAD
+---
+# reports: paused for a maintenance that was over long ago, and a ScaledJob.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reports
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: reports}
+  syncPolicy:
+    automated: {selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://bedag.github.io/helm-charts/
+    chart: raw
+    targetRevision: 2.0.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: report-api}
+            spec:
+              selector: {matchLabels: {app: report-api}}
+              template:
+                metadata: {labels: {app: report-api}}
+                spec:
+                  containers: [{name: api, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata:
+              name: report-api
+              annotations: {autoscaling.keda.sh/paused-replicas: "1"}
+            spec:
+              scaleTargetRef: {name: report-api}
+              maxReplicaCount: 6
+              triggers:
+                - type: cron
+                  name: all-day
+                  metadata: {timezone: Etc/UTC, start: 0 0 * * *, end: 59 23 * * *, desiredReplicas: "4"}
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledJob
+            metadata: {name: render-pdf}
+            spec:
+              maxReplicaCount: 3
+              successfulJobsHistoryLimit: 1
+              jobTargetRef:
+                template:
+                  spec:
+                    restartPolicy: Never
+                    containers: [{name: render, image: "busybox:1.36", command: [sleep, "600"]}]
+              triggers:
+                - type: kubernetes-workload
+                  name: report-requests
+                  metadata: {podSelector: app=report-api, value: "1"}
+---
+# web: a plain HorizontalPodAutoscaler on CPU, without KEDA.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: web
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: web}
+  syncPolicy:
+    automated: {selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://bedag.github.io/helm-charts/
+    chart: raw
+    targetRevision: 2.0.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: web}
+            spec:
+              selector: {matchLabels: {app: web}}
+              template:
+                metadata: {labels: {app: web}}
+                spec:
+                  containers:
+                    - name: web
+                      image: busybox:1.36
+                      command: [sh, -c, "while true; do i=0; while [ $i -lt 2000 ]; do i=$((i+1)); done; sleep 0.2; done"]
+                      resources: {requests: {cpu: 20m}, limits: {cpu: 30m}}
+          - apiVersion: autoscaling/v2
+            kind: HorizontalPodAutoscaler
+            metadata: {name: web}
+            spec:
+              scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}
+              minReplicas: 2
+              maxReplicas: 6
+              metrics:
+                - type: Resource
+                  resource: {name: cpu, target: {type: Utilization, averageUtilization: 60}}
+---
+# static: no autoscaler at all.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: static
+  namespace: argocd
+spec:
+  project: default
+  destination: {server: https://kubernetes.default.svc, namespace: static}
+  syncPolicy:
+    automated: {}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://github.com/argoproj/argocd-example-apps.git
+    path: kustomize-guestbook
+    targetRevision: HEAD

@@ -1,0 +1,146 @@
+<p align="center">
+  <img src="docs/logo.svg" alt="argocd-extension-keda logo" width="120">
+</p>
+
+<h1 align="center">argocd-extension-keda</h1>
+
+<p align="center">Why does this application run the number of pods it runs? KEDA and HPA autoscaling, explained inside the Argo CD UI.</p>
+
+> Community project, not affiliated with the Argo or KEDA projects. Not released yet: see [Local environment](#local-environment) to try it.
+
+![Autoscaling page](docs/screenshots/global.png)
+
+For every ScaledObject, ScaledJob and plain HorizontalPodAutoscaler of an application, the extension answers:
+
+- **Why this many pods?** Every trigger with its value, its target and the pods it asks for, and which one decides.
+- **Why doesn't it scale?** An unreadable trigger with KEDA's own error message, missing credentials, a missing workload, the maximum reached, a forgotten pause.
+- **Does Git fight the autoscaler?** A manifest that sets `spec.replicas` next to an autoscaler makes Argo CD and the HPA undo each other's changes. The extension finds these and gives the YAML that ends it.
+
+It is read only. It never scales, pauses or changes anything.
+
+## What it shows
+
+- **Status panel** item on every application: the worst state and the reason. Click it for a flyout with every autoscaler.
+- **"Autoscaling" application view** (arrows icon in the view switcher): per autoscaler a gauge of its pods, the pods over the last hours, and the pods each trigger asks for. Problems open to their cause and fix; trigger settings, events and conditions are under *Details*.
+- **"Autoscaling" tab** on ScaledObjects, ScaledJobs, HPAs, Deployments, StatefulSets and Argo Rollouts.
+- **"Autoscaling" page** in the left navigation, a dashboard across every application the user can see: how many autoscalers are broken, what is wrong most often, the pods over time, and a gauge for each autoscaler that needs attention. Filter by cluster, project, application, namespace and state, or click a part of a chart. Filters are kept in the URL (`?kda-level=critical`), so a filtered view can be shared.
+
+| Git against the autoscaler | At the maximum, resource tab |
+| --- | --- |
+| ![Conflict](docs/screenshots/conflict.png) | ![Resource tab](docs/screenshots/resource-tab.png) |
+| **Broken trigger, missing credentials** | **Dark theme** |
+| ![Failing](docs/screenshots/failing.png) | ![Dark theme](docs/screenshots/dark.png) |
+
+### States
+
+| State | Meaning |
+| --- | --- |
+| Failing | A trigger can't be read, its TriggerAuthentication or the workload doesn't exist, or the HPA can't compute a metric. |
+| Fallback | KEDA can't read a trigger and holds `spec.fallback.replicas`. |
+| Conflict | Git sets the replicas too, or a second autoscaler scales the same workload. |
+| At maximum | The maximum holds back the number of pods. |
+| Paused | By the annotation `autoscaling.keda.sh/paused` or `paused-replicas`. |
+| Starting | KEDA has not processed it yet. |
+| Asleep | No trigger is active. |
+| Working | Follows its triggers. |
+
+An application shows the worst state of its autoscalers.
+
+### Replicas in Git
+
+| Manifest in Git | Argo CD | Result |
+| --- | --- | --- |
+| no `spec.replicas` | | fine |
+| sets it | self-heal on | Conflict: Argo CD sets it back after every scaling |
+| sets it | self-heal off | Conflict: OutOfSync, and every sync sets it back |
+| sets it | `ignoreDifferences` on `/spec/replicas` | a warning: a sync still applies it |
+| sets it | `ignoreDifferences` and `RespectIgnoreDifferences=true` | fine |
+
+`ignoreDifferences` is read from the Application and from `argocd-cm` (`resource.customizations.ignoreDifferences.*`).
+
+Where the answer comes from: with client-side apply, from the manifest kubectl leaves on the workload (`last-applied-configuration`). With server-side apply the workload does not reliably tell, so the UI looks it up in Argo CD's desired manifests with the user's own rights.
+
+### How to read the numbers
+
+- **"Asks for" is recalculated** from the values in the HPA's status, the way the HPA does it (10% tolerance, rounded up). The HPA also looks at pods that are not ready yet and at its scaling behavior, so the real decision can differ for a while.
+- **No values at zero pods.** The HPA is off then, and KEDA does not publish what it measures.
+- **ScaledJobs have no values** either, as no HPA is involved. Their running Jobs are counted.
+- **The graphs go back 3 hours at most**, and not further than the last start of the backend: it remembers the pods it saw in memory. They follow the HPA, which counts every 15 seconds, so shorter swings can be missed.
+- **Events last about an hour** in Kubernetes.
+
+## How it works
+
+```
+browser ──► argocd-server ──(proxy extension, RBAC checked)──► keda-argocd-backend ──► Kubernetes API
+            /extensions/keda/api/v1/status                      reads Application + autoscalers
+```
+
+The backend reads the `Application` named in the `Argocd-Application-Name` header and returns the autoscalers that it deploys, and those deployed elsewhere that scale one of its workloads. The global page makes one call per application (at most 8 at a time), so Argo CD's per-application RBAC decides what each user sees.
+
+ScaledObjects, ScaledJobs, HPAs and the names of TriggerAuthentications are kept in memory (one list and one watch per type and cluster; remote clusters are watched from the first request until 30 minutes after the last). Workloads, events and Jobs are read when needed and kept for 10 seconds.
+
+Trigger metadata is shown to everyone who may see the application. Values whose key looks like a credential, and user names and passwords in URLs, are hidden. Secrets are never read.
+
+## Installation
+
+Requires Argo CD with [proxy extensions](https://argo-cd.readthedocs.io/en/stable/developer-guide/extensions/proxy-extensions/) and Kubernetes with `autoscaling/v2`. KEDA is optional: without it, plain HPAs are shown.
+
+Once v0.1.0 is released:
+
+1. Install the backend into the Argo CD namespace:
+   ```bash
+   kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-keda//deploy?ref=v0.1.0"
+   ```
+2. Merge [`deploy/argocd-values.yaml`](deploy/argocd-values.yaml) into your Argo CD Helm values. It enables the proxy, adds the RBAC rule `extensions, invoke, keda` and installs the UI bundle.
+
+### Backend settings
+
+| Variable | Default | |
+| --- | --- | --- |
+| `ALLOWED_CLUSTER_URLS`, `ALLOWED_CLUSTER_NAMES` | `https://kubernetes.default.svc`, `in-cluster` | How destinations name the cluster the backend runs in |
+| `REMOTE_CLUSTERS` | `false` | Read applications on other clusters, see below |
+| `ARGOCD_NAMESPACE` | `argocd` | Where `argocd-cm` and the cluster secrets are |
+| `CACHE` | `true` | `false` lists on every request instead of watching |
+| `ALLOWED_EXEC_COMMANDS` | see `deploy/backend.yaml` | Credential plugins remote clusters may use |
+
+### Remote clusters
+
+For applications on other clusters, apply [`deploy/remote-clusters.yaml`](deploy/remote-clusters.yaml) and set `REMOTE_CLUSTERS=true`. The backend then uses the credentials in Argo CD's cluster secrets, for reading only. Read the security note in that file first: it needs to list the Secrets in the Argo CD namespace. For EKS, GKE and AKS credentials, build the image with `backend/Dockerfile.cloud-auth`.
+
+## Local environment
+
+Needs Docker, minikube, kubectl, helm and Node.js (on Windows, run the scripts from Git Bash). Creates its own minikube profile `keda-ext` and leaves your current context alone.
+
+```bash
+bash hack/up.sh            # KEDA, Argo CD, the extension and demo applications
+bash hack/port-forward.sh  # http://localhost:8080
+bash hack/backend.sh       # rebuild and redeploy the backend (runs the tests)
+bash hack/ui.sh            # rebuild and reload the UI
+bash hack/remote.sh        # optional: a second cluster "edge", with remote clusters turned on
+bash hack/down.sh          # delete it all
+```
+
+| Demo application | Shows |
+| --- | --- |
+| `orders` | Redis queue with more work than the maximum allows: *At maximum* |
+| `mailer` | a working cron trigger, and a worker scaled to zero |
+| `checkout` | an unreachable Prometheus with a fallback, and a Kafka trigger without its credentials |
+| `guestbook` | `replicas: 1` in Git and self-heal against a ScaledObject: *Conflict* |
+| `helm-guestbook` | the same with server-side apply |
+| `reports` | a forgotten pause, and a running ScaledJob |
+| `web` | a plain HPA on CPU |
+| `static` | no autoscaler |
+| `edge-sensors`, `edge-guestbook` | applications on the remote cluster (`hack/remote.sh`) |
+
+## Releasing (maintainers)
+
+```bash
+bash hack/release.sh v0.1.0          # UI bundle, checksums and backend image
+bash hack/release.sh v0.1.0 --push   # also pushes the image
+```
+
+Tag `v0.1.0`, create a GitHub release and attach `ui/dist/extension-keda.tar` and `ui/dist/checksums.txt`. For later versions, bump the version in `deploy/kustomization.yaml`, `deploy/backend.yaml`, `deploy/argocd-values.yaml` and this file.
+
+## License
+
+[Apache License 2.0](LICENSE)

@@ -1,0 +1,79 @@
+# Demo applications on the remote cluster "edge" (hack/remote.sh).
+#
+# edge-sensors: one worker follows its trigger, the other can't read its own.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: edge-sensors
+  namespace: argocd
+spec:
+  project: default
+  destination: {name: edge, namespace: sensors}
+  syncPolicy:
+    automated: {selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+  source:
+    repoURL: https://bedag.github.io/helm-charts/
+    chart: raw
+    targetRevision: 2.0.0
+    helm:
+      valuesObject:
+        resources:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: sensor-ingest}
+            spec:
+              selector: {matchLabels: {app: sensor-ingest}}
+              template:
+                metadata: {labels: {app: sensor-ingest}}
+                spec:
+                  containers: [{name: ingest, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata: {name: sensor-ingest}
+            spec:
+              scaleTargetRef: {name: sensor-ingest}
+              minReplicaCount: 1
+              maxReplicaCount: 6
+              triggers:
+                - type: cron
+                  name: all-day
+                  metadata: {timezone: Etc/UTC, start: 0 0 * * *, end: 59 23 * * *, desiredReplicas: "4"}
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata: {name: sensor-alerts}
+            spec:
+              selector: {matchLabels: {app: sensor-alerts}}
+              template:
+                metadata: {labels: {app: sensor-alerts}}
+                spec:
+                  containers: [{name: alerts, image: registry.k8s.io/pause:3.10}]
+          - apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata: {name: sensor-alerts}
+            spec:
+              scaleTargetRef: {name: sensor-alerts}
+              minReplicaCount: 1
+              maxReplicaCount: 10
+              triggers:
+                - type: redis
+                  name: alerts
+                  metadata: {address: redis.sensors.svc:6379, listName: alerts, listLength: "10"}
+---
+# edge-guestbook: replicas in Git against a ScaledObject, with server-side
+# apply, so the answer comes from Argo CD's desired manifests.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: edge-guestbook
+  namespace: argocd
+spec:
+  project: default
+  destination: {name: edge, namespace: edge-guestbook}
+  syncPolicy:
+    automated: {}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+  source:
+    repoURL: https://github.com/argoproj/argocd-example-apps.git
+    path: guestbook
+    targetRevision: HEAD

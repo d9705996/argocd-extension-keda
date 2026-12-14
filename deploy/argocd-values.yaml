@@ -1,0 +1,34 @@
+# Argo CD Helm values (chart argo/argo-cd) to enable the KEDA extension.
+# Merge into your own values. Install the backend first:
+#   kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-keda//deploy?ref=v0.1.0"
+configs:
+  params:
+    # Required for the /extensions/keda/* proxy to the backend.
+    server.enable.proxy.extension: true
+  cm:
+    extension.config: |
+      extensions:
+        - name: keda
+          backend:
+            services:
+              - url: http://keda-argocd-backend.argocd.svc.cluster.local:8080
+  rbac:
+    # Who may use the extension. Its data is further limited to applications
+    # the user can already see.
+    policy.csv: |
+      p, role:admin, extensions, invoke, keda, allow
+      p, role:readonly, extensions, invoke, keda, allow
+
+server:
+  # The UI bundle, downloaded at startup by argocd-extension-installer.
+  extensions:
+    enabled: true
+    extensionList:
+      - name: extension-keda
+        env:
+          - name: EXTENSION_NAME
+            value: keda
+          - name: EXTENSION_URL
+            value: https://github.com/kazmkorkmaz/argocd-extension-keda/releases/download/v0.1.0/extension-keda.tar
+          - name: EXTENSION_CHECKSUM_URL
+            value: https://github.com/kazmkorkmaz/argocd-extension-keda/releases/download/v0.1.0/checksums.txt

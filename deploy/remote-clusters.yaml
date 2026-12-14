@@ -1,0 +1,44 @@
+# OPTIONAL: lets the backend read autoscalers from remote clusters (apps
+# whose destination is not the cluster Argo CD runs in).
+#
+# Apply this file, then set REMOTE_CLUSTERS=true on the backend:
+#   kubectl -n argocd apply -f deploy/remote-clusters.yaml
+#   kubectl -n argocd set env deploy/keda-argocd-backend REMOTE_CLUSTERS=true
+#
+# Security: Kubernetes RBAC can't limit "list secrets" to a label, so this lets
+# the backend read every Secret in the Argo CD namespace. The backend itself
+# only lists secrets labelled argocd.argoproj.io/secret-type=cluster and uses
+# those credentials for read-only GETs and watches of autoscaling objects.
+# But the credentials are Argo CD's, which usually have wide rights
+# on the remote clusters. Keep the NetworkPolicy in backend.yaml in place so
+# only argocd-server can reach the backend.
+#
+# Supported cluster credentials: bearer token, basic auth, TLS client
+# certificate (+ caData / insecure / serverName / proxyUrl), and credential
+# plugins (execProviderConfig, awsAuthConfig) for EKS / GKE / AKS: those need
+# the plugin in the image (backend/Dockerfile.cloud-auth) and the backend's
+# service account to have the same cloud identity as Argo CD's controller.
+# See README, "Remote clusters".
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: keda-argocd-backend-clusters
+  namespace: argocd
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: keda-argocd-backend-clusters
+  namespace: argocd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: keda-argocd-backend-clusters
+subjects:
+  - kind: ServiceAccount
+    name: keda-argocd-backend
+    namespace: argocd

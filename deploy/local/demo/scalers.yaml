@@ -1,0 +1,29 @@
+# Autoscalers for the two guestbooks, applied with kubectl: they belong to no
+# application, but scale one's workload.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: guestbook-ui
+  namespace: guestbook
+spec:
+  scaleTargetRef: {name: guestbook-ui}
+  minReplicaCount: 1
+  maxReplicaCount: 5
+  triggers:
+    - type: cron
+      name: all-day
+      metadata: {timezone: Etc/UTC, start: 0 0 * * *, end: 59 23 * * *, desiredReplicas: "3"}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: helm-guestbook
+  namespace: helm-guestbook
+spec:
+  scaleTargetRef: {name: helm-guestbook}
+  minReplicaCount: 1
+  maxReplicaCount: 5
+  triggers:
+    - type: cron
+      name: all-day
+      metadata: {timezone: Etc/UTC, start: 0 0 * * *, end: 59 23 * * *, desiredReplicas: "2"}
