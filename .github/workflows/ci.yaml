@@ -35,6 +35,12 @@ jobs:
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
           go vet ./...
           go test ./...
+      - name: Verify backend image credential plugin
+        run: |
+          docker build -t keda-argocd-backend:ci ./backend
+          for provider in aws gcp azure; do
+            docker run --rm --entrypoint /usr/local/bin/argocd-k8s-auth keda-argocd-backend:ci "$provider" --help
+          done
       - name: Build and verify UI package
         run: |
           npm ci --no-fund --no-audit --prefix ui

@@ -119,8 +119,8 @@ spec:
             - name: ARGOCD_NAMESPACE
               value: argocd
             # Credential plugins remote clusters may use (execProviderConfig /
-            # awsAuthConfig), by file name. argocd-k8s-auth ships in the
-            # Dockerfile.cloud-auth image variant.
+            # awsAuthConfig), by file name. New images include argocd-k8s-auth;
+            # the v0.1.1 image requires the Dockerfile.cloud-auth variant.
             - name: ALLOWED_EXEC_COMMANDS
               value: argocd-k8s-auth,kubelogin,gke-gcloud-auth-plugin,aws-iam-authenticator,aws
             # Writable home for credential plugins (the root filesystem is read only).
