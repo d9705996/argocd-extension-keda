@@ -1,0 +1,37 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, e.g. v1.2.3 or v1.2.3-rc.1'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    if: github.repository == 'd9705996/argocd-extension-keda' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Update and verify version references
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node hack/release-version.js update "$VERSION"
+          node hack/release-version.js check "$VERSION"
+      - name: Create release preparation PR
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          branch: release/prepare-${{ inputs.version }}
+          commit-message: 'Prepare release ${{ inputs.version }}'
+          title: 'Prepare release ${{ inputs.version }}'
+          body: 'Review and merge these version updates before tagging the merged commit.'

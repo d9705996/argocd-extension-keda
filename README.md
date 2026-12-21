@@ -6,7 +6,7 @@
 
 <p align="center">Why does this application run the number of pods it runs? KEDA and HPA autoscaling, explained inside the Argo CD UI.</p>
 
-> Community project, not affiliated with the Argo or KEDA projects. Not released yet: see [Local environment](#local-environment) to try it.
+> Community project, not affiliated with the Argo or KEDA projects. See [Local environment](#local-environment) to try it without a release.
 
 ![Autoscaling page](docs/screenshots/global.png)
 
@@ -85,11 +85,11 @@ Trigger metadata is shown to everyone who may see the application. Values whose 
 
 Requires Argo CD with [proxy extensions](https://argo-cd.readthedocs.io/en/stable/developer-guide/extensions/proxy-extensions/) and Kubernetes with `autoscaling/v2`. KEDA is optional: without it, plain HPAs are shown.
 
-Once v0.1.0 is released:
+For release v0.1.0 (the links work after it is published):
 
 1. Install the backend into the Argo CD namespace:
    ```bash
-   kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-keda//deploy?ref=v0.1.0"
+   kubectl apply -k "https://github.com/d9705996/argocd-extension-keda//deploy?ref=v0.1.0"
    ```
 2. Merge [`deploy/argocd-values.yaml`](deploy/argocd-values.yaml) into your Argo CD Helm values. It enables the proxy, adds the RBAC rule `extensions, invoke, keda` and installs the UI bundle.
 
@@ -134,12 +134,36 @@ bash hack/down.sh          # delete it all
 
 ## Releasing (maintainers)
 
-```bash
-bash hack/release.sh v0.1.0          # UI bundle, checksums and backend image
-bash hack/release.sh v0.1.0 --push   # also pushes the image
-```
+1. Run **Prepare release** from the default branch in GitHub Actions, providing a
+   version such as `v1.2.3` or `v1.2.3-rc.1`. Review and merge the generated PR.
+   If the intended version is already present, no PR is needed.
+2. Tag the merged commit and push the tag:
+   ```bash
+   git tag v1.2.3 <merged-commit>
+   git push origin v1.2.3
+   ```
+3. The release workflow checks that the tag matches the deployment and UI
+   versions, runs the checks, publishes the `extension-keda.tar` and
+   `checksums.txt` assets and pushes the backend image for `linux/amd64` and
+   `linux/arm64`. Stable releases also update the image's `latest` tag;
+   prereleases do not. Publish stable releases in order, one at a time, to avoid
+   moving `latest` backwards. GitHub generates the release notes.
 
-Tag `v0.1.0`, create a GitHub release and attach `ui/dist/extension-keda.tar` and `ui/dist/checksums.txt`. For later versions, bump the version in `deploy/kustomization.yaml`, `deploy/backend.yaml`, `deploy/argocd-values.yaml` and this file.
+The workflows need permission to write repository contents and packages. Enable
+Actions to create pull requests in the repository settings and make the GHCR
+package public after its first publication. A PR created with `GITHUB_TOKEN`
+requires someone with write access to approve its CI workflow runs. Tags must
+point to commits on the default branch.
+
+If publication fails, inspect the workflow before retrying. An image may
+already have been pushed. If a draft release was left behind, delete that draft
+and rerun the failed workflow; do not delete a published release to retry.
+Release tags and image tags should not be reused for different commits.
+
+For a local build, run `bash hack/release.sh v1.2.3`; add `--push` to push the
+image using an existing Docker login. The version must match the checked-out
+manifests. The optional cloud-auth image is not published by the workflow; see
+`backend/Dockerfile.cloud-auth` for how to build it.
 
 ## License
 
