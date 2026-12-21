@@ -1,3 +1,6 @@
+ARG ARGOCD_VERSION=v3.6.7
+FROM quay.io/argoproj/argocd:${ARGOCD_VERSION} AS argocd
+
 FROM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.mod ./
@@ -9,6 +12,7 @@ RUN go vet ./... && go test ./... && \
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=build /out/keda-argocd-backend /keda-argocd-backend
+COPY --from=argocd /usr/local/bin/argocd /usr/local/bin/argocd-k8s-auth
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/keda-argocd-backend"]

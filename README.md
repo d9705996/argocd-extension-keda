@@ -105,7 +105,9 @@ For release v0.1.1 (the links work after it is published):
 
 ### Remote clusters
 
-For applications on other clusters, apply [`deploy/remote-clusters.yaml`](deploy/remote-clusters.yaml) and set `REMOTE_CLUSTERS=true`. The backend then uses the credentials in Argo CD's cluster secrets, for reading only. Read the security note in that file first: it needs to list the Secrets in the Argo CD namespace. For EKS, GKE and AKS credentials, build the image with `backend/Dockerfile.cloud-auth`.
+For applications on other clusters, apply [`deploy/remote-clusters.yaml`](deploy/remote-clusters.yaml) and set `REMOTE_CLUSTERS=true`. The backend then uses the credentials in Argo CD's cluster secrets, for reading only. Read the security note in that file first: it needs to list the Secrets in the Argo CD namespace.
+
+Images built from this version include Argo CD's `argocd-k8s-auth` plugin for EKS, GKE and AKS. The backend's service account also needs a cloud identity authorized to read the remote clusters, and the corresponding Kubernetes read permissions. The plugin adds approximately 265 MB to the image. Release v0.1.1 does not include it: for that release, build the image with `backend/Dockerfile.cloud-auth`. Other credential plugins must be installed separately.
 
 ## Local environment
 
@@ -162,8 +164,9 @@ Release tags and image tags should not be reused for different commits.
 
 For a local build, run `bash hack/release.sh v1.2.3`; add `--push` to push the
 image using an existing Docker login. The version must match the checked-out
-manifests. The optional cloud-auth image is not published by the workflow; see
-`backend/Dockerfile.cloud-auth` for how to build it.
+manifests. To replace the bundled plugin with a different Argo CD version,
+use `backend/Dockerfile.cloud-auth` or pass `ARGOCD_VERSION` when building
+`backend/Dockerfile`.
 
 ## License
 

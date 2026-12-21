@@ -15,9 +15,10 @@
 #
 # Supported cluster credentials: bearer token, basic auth, TLS client
 # certificate (+ caData / insecure / serverName / proxyUrl), and credential
-# plugins (execProviderConfig, awsAuthConfig) for EKS / GKE / AKS: those need
-# the plugin in the image (backend/Dockerfile.cloud-auth) and the backend's
-# service account to have the same cloud identity as Argo CD's controller.
+# plugins (execProviderConfig, awsAuthConfig) for EKS / GKE / AKS: newer
+# backend images include argocd-k8s-auth; v0.1.1 needs the custom image in
+# backend/Dockerfile.cloud-auth. The backend's service account also needs
+# a cloud identity and read-only access to the remote clusters.
 # See README, "Remote clusters".
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

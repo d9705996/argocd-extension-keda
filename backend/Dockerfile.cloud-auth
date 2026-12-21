@@ -1,17 +1,16 @@
-# OPTIONAL image variant for remote clusters on EKS / GKE / AKS: adds Argo CD's
-# own credential plugin, argocd-k8s-auth (aws, gcp, azure), the one Argo CD
-# runs for awsAuthConfig and most execProviderConfig secrets. It is the static,
-# multi-call argocd binary (~265 MB), which is why it isn't in the default image.
+# OPTIONAL override of the bundled argocd-k8s-auth plugin for remote clusters
+# on EKS / GKE / AKS. The standard image already includes the plugin; use this
+# Dockerfile to replace it with a different Argo CD version.
 #
 #   docker build -t keda-argocd-backend:dev ./backend
 #   docker build -f backend/Dockerfile.cloud-auth --build-arg BASE=keda-argocd-backend:dev \
 #     -t keda-argocd-backend:dev-cloud ./backend
 #
-# Match ARGOCD_VERSION to your Argo CD. The backend's service account needs the
-# same cloud identity as argocd-application-controller (IRSA / EKS Pod
-# Identity, GKE Workload Identity, Azure Workload Identity).
+# The backend's service account needs a cloud identity authorized to read the
+# remote clusters (IRSA / EKS Pod Identity, GKE Workload Identity, or Azure
+# Workload Identity), and the corresponding Kubernetes read permissions.
 ARG BASE=keda-argocd-backend:dev
-ARG ARGOCD_VERSION=v3.6.4
+ARG ARGOCD_VERSION=v3.6.7
 FROM quay.io/argoproj/argocd:${ARGOCD_VERSION} AS argocd
 
 FROM ${BASE}
