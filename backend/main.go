@@ -32,10 +32,11 @@ func main() {
 		Log: log,
 	}
 
-	// Remote clusters: read through the credentials in Argo CD's cluster
-	// secrets. Off by default because it needs read access to those secrets.
+	// Remote clusters are off by default. When no ConfigMap namespace is
+	// specified, the legacy mode reads Argo CD's cluster Secrets.
 	remote := os.Getenv("REMOTE_CLUSTERS") == "true"
 	argoNS := env("ARGOCD_NAMESPACE", "argocd")
+	clusterConfigNS := os.Getenv("CLUSTER_CONFIGMAP_NAMESPACE")
 	s.ArgoCDNamespace = argoNS
 	// Credential plugins remote clusters may use (execProviderConfig,
 	// awsAuthConfig), by file name.
@@ -44,12 +45,12 @@ func main() {
 	}
 	s.Clusters = &clusters.Registry{
 		Local: kc, LocalURLs: s.ClusterURLs, LocalNames: s.ClusterNames, LocalName: s.LocalClusterName(),
-		Remote: remote, Namespace: argoNS,
+		Remote: remote, Namespace: argoNS, ConfigMapNamespace: clusterConfigNS,
 	}
 	// Autoscaling objects in memory (list + watch per cluster); CACHE=false
 	// lists on every request instead.
 	s.Cache = os.Getenv("CACHE") != "false"
-	log.Info("config", "remoteClusters", remote, "argocdNamespace", argoNS, "cache", s.Cache)
+	log.Info("config", "remoteClusters", remote, "argocdNamespace", argoNS, "clusterConfigMapNamespace", clusterConfigNS, "cache", s.Cache)
 
 	srv := &http.Server{
 		Addr:              addr,
