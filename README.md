@@ -79,7 +79,7 @@ The backend reads the `Application` named in the `Argocd-Application-Name` heade
 
 ScaledObjects, ScaledJobs, HPAs and the names of TriggerAuthentications are kept in memory (one list and one watch per type and cluster; remote clusters are watched from the first request until 30 minutes after the last). Workloads, events and Jobs are read when needed and kept for 10 seconds.
 
-Trigger metadata is shown to everyone who may see the application. Values whose key looks like a credential, and user names and passwords in URLs, are hidden. Secrets are never read.
+Trigger metadata is shown to everyone who may see the application. Values whose key looks like a credential, and user names and passwords in URLs, are hidden. Autoscaler Secrets are never read; the legacy remote-cluster mode reads Argo CD cluster Secrets as described below.
 
 ## Installation
 
@@ -100,12 +100,16 @@ For release v0.1.2 (the links work after it is published):
 | `ALLOWED_CLUSTER_URLS`, `ALLOWED_CLUSTER_NAMES` | `https://kubernetes.default.svc`, `in-cluster` | How destinations name the cluster the backend runs in |
 | `REMOTE_CLUSTERS` | `false` | Read applications on other clusters, see below |
 | `ARGOCD_NAMESPACE` | `argocd` | Where `argocd-cm` and the cluster secrets are |
+| `CLUSTER_CONFIGMAP_NAMESPACE` | unset | Read remote cluster configuration from ConfigMaps in this namespace instead of cluster Secrets |
 | `CACHE` | `true` | `false` lists on every request instead of watching |
 | `ALLOWED_EXEC_COMMANDS` | see `deploy/backend.yaml` | Credential plugins remote clusters may use |
 
 ### Remote clusters
 
-For applications on other clusters, apply [`deploy/remote-clusters.yaml`](deploy/remote-clusters.yaml) and set `REMOTE_CLUSTERS=true`. The backend then uses the credentials in Argo CD's cluster secrets, for reading only. Read the security note in that file first: it needs to list the Secrets in the Argo CD namespace.
+For applications on other clusters, set `REMOTE_CLUSTERS=true` and choose one of the following configuration sources:
+
+- **ConfigMaps:** Set `CLUSTER_CONFIGMAP_NAMESPACE` to a dedicated namespace and grant the backend ServiceAccount `list` access to ConfigMaps in that namespace. Label each ConfigMap `keda.argocd-extension.io/cluster: "true"` and set its `data.name`, `data.server`, and `data.config` fields to the cluster name, API URL, and Argo CD-compatible JSON configuration respectively. Use only non-secret authentication configuration such as a workload-identity credential plugin and public CA data. Protect write access to these ConfigMaps: they control the backend's remote endpoints and authentication configuration. This mode does not read or require access to cluster Secrets.
+- **Legacy Secrets:** Apply [`deploy/remote-clusters.yaml`](deploy/remote-clusters.yaml) without setting `CLUSTER_CONFIGMAP_NAMESPACE`. The backend uses Argo CD's cluster Secrets. Kubernetes cannot restrict Secret listing by label, so this grants access to every Secret in the Argo CD namespace, not just cluster Secrets.
 
 Images built from this version include Argo CD's `argocd-k8s-auth` plugin for EKS, GKE and AKS. The backend's service account also needs a cloud identity authorized to read the remote clusters, and the corresponding Kubernetes read permissions. The plugin adds approximately 265 MB to the image. Release v0.1.1 does not include it: for that release, build the image with `backend/Dockerfile.cloud-auth`. Other credential plugins must be installed separately.
 

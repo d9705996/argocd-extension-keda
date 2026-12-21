@@ -1,12 +1,11 @@
 // Package clusters resolves an Argo CD destination to a Kubernetes client: the
-// cluster the backend runs in, or a remote cluster through the credentials
-// Argo CD stores in its cluster secrets.
+// cluster the backend runs in, or a remote cluster through configuration
+// stored in ConfigMaps or in Argo CD cluster secrets.
 //
-// Security: reading remote clusters means reading Argo CD's cluster secrets,
-// which hold credentials that usually have wide rights on those clusters. The
-// backend only ever lists secrets labelled argocd.argoproj.io/secret-type=cluster
-// and only uses them for GET requests (and watches) on autoscaling objects.
-// Remote support is off unless enabled (REMOTE_CLUSTERS=true).
+// Remote support is off unless enabled (REMOTE_CLUSTERS=true). ConfigMaps
+// containing non-secret configuration avoid access to Argo CD's Secrets.
+// The legacy Secret mode requires permission to list every Secret in the
+// Argo CD namespace, including credentials with broad access.
 package clusters
 
 import (
@@ -30,6 +29,7 @@ var (
 )
 
 const secretTypeLabel = "argocd.argoproj.io/secret-type=cluster"
+const configMapLabel = "keda.argocd-extension.io/cluster=true"
 
 // Target is the cluster an application is deployed to.
 type Target struct {
@@ -46,9 +46,10 @@ type Registry struct {
 	LocalNames map[string]bool // ... and by cluster name
 	LocalName  string          // display name of the local cluster
 
-	Remote    bool   // read other clusters through Argo CD's cluster secrets
-	Namespace string // Argo CD's namespace (where its cluster secrets live)
-	TTL       time.Duration
+	Remote             bool
+	Namespace          string // Argo CD's namespace (where its cluster secrets live)
+	ConfigMapNamespace string // when set, use ConfigMaps instead of Secrets
+	TTL                time.Duration
 
 	// NewClient builds a remote client; tests replace it. Default kube.NewRemote.
 	NewClient func(server string, cfg kube.RemoteConfig) (kube.Getter, error)
@@ -58,7 +59,7 @@ type Registry struct {
 	mu      sync.Mutex
 	fetched time.Time
 	secrets []secret
-	clients map[string]cached // by secret name
+	clients map[string]cached // by source object name
 }
 
 type secret struct {
@@ -108,6 +109,49 @@ func (r *Registry) list(ctx context.Context) ([]secret, error) {
 	if r.secrets != nil && now.Sub(r.fetched) < r.ttl() {
 		return r.secrets, nil
 	}
+	var out []secret
+	var err error
+	if r.ConfigMapNamespace != "" {
+		out, err = r.configMaps(ctx)
+	} else {
+		out, err = r.clusterSecrets(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	r.secrets, r.fetched = out, now
+	return out, nil
+}
+
+func (r *Registry) configMaps(ctx context.Context) ([]secret, error) {
+	var l struct {
+		Items []struct {
+			Metadata struct {
+				Name            string `json:"name"`
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"metadata"`
+			Data map[string]string `json:"data"`
+		} `json:"items"`
+	}
+	path := "/api/v1/namespaces/" + url.PathEscape(r.ConfigMapNamespace) + "/configmaps?labelSelector=" + url.QueryEscape(configMapLabel)
+	if err := r.Local.Get(ctx, path, &l); err != nil {
+		return nil, fmt.Errorf("list cluster ConfigMaps: %w", err)
+	}
+	out := make([]secret, 0, len(l.Items))
+	for _, it := range l.Items {
+		out = append(out, secret{
+			name:        it.Metadata.Name,
+			version:     it.Metadata.ResourceVersion,
+			server:      it.Data["server"],
+			clusterName: it.Data["name"],
+			config:      []byte(it.Data["config"]),
+		})
+	}
+	return out, nil
+}
+
+func (r *Registry) clusterSecrets(ctx context.Context) ([]secret, error) {
 	var l struct {
 		Items []struct {
 			Metadata struct {
@@ -131,12 +175,10 @@ func (r *Registry) list(ctx context.Context) ([]secret, error) {
 			config:      it.Data["config"],
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
-	r.secrets, r.fetched = out, now
 	return out, nil
 }
 
-// client returns the cached client for a secret, rebuilt when the secret changes.
+// client returns the cached client, rebuilt when the source object changes.
 func (r *Registry) client(s secret) (kube.Getter, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -147,7 +189,7 @@ func (r *Registry) client(s secret) (kube.Getter, error) {
 	var c kube.Getter
 	err := json.Unmarshal(s.config, &cfg)
 	if len(s.config) == 0 {
-		err = errors.New("cluster secret has no config")
+		err = errors.New("cluster has no config")
 	}
 	if err == nil {
 		newClient := r.NewClient
