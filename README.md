@@ -85,11 +85,11 @@ Trigger metadata is shown to everyone who may see the application. Values whose 
 
 Requires Argo CD with [proxy extensions](https://argo-cd.readthedocs.io/en/stable/developer-guide/extensions/proxy-extensions/) and Kubernetes with `autoscaling/v2`. KEDA is optional: without it, plain HPAs are shown.
 
-For release v0.1.2 (the links work after it is published):
+For release v1.0.3 (the links work after it is published):
 
 1. Install the backend into the Argo CD namespace:
    ```bash
-   kubectl apply -k "https://github.com/d9705996/argocd-extension-keda//deploy?ref=v0.1.2"
+   kubectl apply -k "https://github.com/d9705996/argocd-extension-keda//deploy?ref=v1.0.3"
    ```
 2. Merge [`deploy/argocd-values.yaml`](deploy/argocd-values.yaml) into your Argo CD Helm values. It enables the proxy, adds the RBAC rule `extensions, invoke, keda` and installs the UI bundle.
 
