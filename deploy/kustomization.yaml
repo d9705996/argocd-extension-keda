@@ -1,5 +1,5 @@
 # Backend of the KEDA Argo CD extension, in the argocd namespace:
-#   kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-keda//deploy?ref=v0.1.0"
+#   kubectl apply -k "https://github.com/d9705996/argocd-extension-keda//deploy?ref=v0.1.0"
 # Remote clusters (optional): also apply remote-clusters.yaml and set
 # REMOTE_CLUSTERS=true.
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -7,5 +7,5 @@ kind: Kustomization
 resources:
   - backend.yaml
 images:
-  - name: ghcr.io/kazmkorkmaz/argocd-extension-keda/backend
+  - name: ghcr.io/d9705996/argocd-extension-keda/backend
     newTag: v0.1.0
